@@ -1,0 +1,1447 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bard of the Woods - Талантливый исполнитель</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            border: 2px solid #4a4a6a;
+            cursor: pointer;
+            background: #0a2a0a;
+        }
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            font-size: 14px;
+            pointer-events: none;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+        }
+        #controls {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            color: #aaa;
+            font-size: 12px;
+            pointer-events: none;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+        }
+    </style>
+</head>
+<body>
+    <div id="ui"></div>
+    <div id="controls">ЛКМ-движение | Q/W/E-скиллы | S-торговец | I-инвентарь</div>
+    <canvas id="gameCanvas"></canvas>
+    <script>
+        // ==================== ИНИЦИАЛИЗАЦИЯ ====================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const WIDTH = 800;
+        const HEIGHT = 600;
+        canvas.width = WIDTH;
+        canvas.height = HEIGHT;
+
+        const MAP_WIDTH = 1600;
+        const MAP_HEIGHT = 1200;
+
+        // ==================== ЦВЕТА ====================
+        const COLORS = {
+            WHITE: '#FFFFFF',
+            BLACK: '#000000',
+            RED: '#C80000',
+            GREEN: '#00C800',
+            BLUE: '#0000C8',
+            YELLOW: '#C8C800',
+            BROWN: '#8B4513',
+            GRAY: '#646464',
+            LIGHT_GRAY: '#B4B4B4',
+            DARK_GREEN: '#006400',
+            ORC_COLOR: '#963232',
+            ORC_SKIN: '#507850',
+            GOLD: '#FFD700',
+            PURPLE: '#800080',
+            ORANGE: '#FFA500',
+            CYAN: '#00FFFF',
+            DARK_BLUE: '#00008B',
+            LIGHT_BROWN: '#D2B48C',
+            RAINBOW: '#FFC864',
+            DARK_GRAY: '#323232'
+        };
+
+        // ==================== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ====================
+        function dist(x1, y1, x2, y2) {
+            return Math.hypot(x2 - x1, y2 - y1);
+        }
+
+        function clamp(v, min, max) {
+            return Math.max(min, Math.min(max, v));
+        }
+
+        function rand(min, max) {
+            return Math.random() * (max - min) + min;
+        }
+
+        function randInt(min, max) {
+            return Math.floor(rand(min, max + 1));
+        }
+
+        function randChoice(arr) {
+            return arr[Math.floor(Math.random() * arr.length)];
+        }
+
+        // ==================== КЛАССЫ ====================
+
+        // --- Предмет ---
+        class Item {
+            constructor(name, type, strengthBonus = 0, enduranceBonus = 0, damageBonus = 0, rarity = "Обычный") {
+                this.name = name;
+                this.type = type;
+                this.strengthBonus = strengthBonus;
+                this.enduranceBonus = enduranceBonus;
+                this.damageBonus = damageBonus;
+                this.rarity = rarity;
+            }
+
+            toString() {
+                if (this.type === "weapon") return `${this.name} (Сила +${this.strengthBonus})`;
+                if (this.type === "armor") return `${this.name} (Вын. +${this.enduranceBonus})`;
+                return `${this.name} (Урон +${this.damageBonus})`;
+            }
+        }
+
+        // --- Товар в магазине ---
+        class ShopItem {
+            constructor(name, type, strengthBonus = 0, enduranceBonus = 0, damageBonus = 0, price = 0, rarity = "Обычный") {
+                this.name = name;
+                this.type = type;
+                this.strengthBonus = strengthBonus;
+                this.enduranceBonus = enduranceBonus;
+                this.damageBonus = damageBonus;
+                this.price = price;
+                this.rarity = rarity;
+            }
+
+            toString() {
+                if (this.type === "weapon") return `${this.name} (Сила +${this.strengthBonus}) - ${this.price}💰`;
+                if (this.type === "armor") return `${this.name} (Вын. +${this.enduranceBonus}) - ${this.price}💰`;
+                return `${this.name} (Урон +${this.damageBonus}) - ${this.price}💰`;
+            }
+
+            createItem() {
+                if (this.type === "weapon") return new Item(this.name, this.type, this.strengthBonus, 0, 0, this.rarity);
+                if (this.type === "armor") return new Item(this.name, this.type, 0, this.enduranceBonus, 0, this.rarity);
+                return new Item(this.name, this.type, 0, 0, this.damageBonus, this.rarity);
+            }
+        }
+
+        // --- БАРД (Игрок) ---
+        class Bard {
+            constructor() {
+                this.x = MAP_WIDTH / 2;
+                this.y = MAP_HEIGHT / 2;
+                this.radius = 15;
+                this.speed = 3;
+                this.hp = 100;
+                this.maxHp = 100;
+                this.gold = 50;
+                this.inventory = [];
+                this.equipped = [null, null, null];
+                this.strength = 5;
+                this.endurance = 5;
+                this.artifactBonus = 0;
+
+                this.skills = {
+                    q: { cooldown: 0, maxCooldown: 120, name: 'Квинтэссенция', active: false },
+                    w: { cooldown: 0, maxCooldown: 210, name: 'Аккорд радости', active: false },
+                    e: { cooldown: 0, maxCooldown: 300, name: 'Финал симфонии', active: false }
+                };
+
+                this.qEffectTimer = 0;
+                this.wEffectTimer = 0;
+                this.eEffectTimer = 0;
+
+                this.targetX = this.x;
+                this.targetY = this.y;
+                this.isMoving = false;
+
+                this.cameraX = 0;
+                this.cameraY = 0;
+            }
+
+            moveToTarget() {
+                if (!this.isMoving) return;
+
+                const dx = this.targetX - this.x;
+                const dy = this.targetY - this.y;
+                const distance = Math.hypot(dx, dy);
+
+                if (distance > this.speed) {
+                    this.x += (dx / distance) * this.speed;
+                    this.y += (dy / distance) * this.speed;
+                } else {
+                    this.x = this.targetX;
+                    this.y = this.targetY;
+                    this.isMoving = false;
+                }
+            }
+
+            setTarget(x, y) {
+                this.targetX = clamp(x, this.radius, MAP_WIDTH - this.radius);
+                this.targetY = clamp(y, this.radius, MAP_HEIGHT - this.radius);
+                this.isMoving = true;
+            }
+
+            getSkillStats(skillName) {
+                if (skillName === 'q') {
+                    return { radius: 45, damageMultiplier: 3.2, description: 'Пробивает 50% защиты врага' };
+                } else if (skillName === 'w') {
+                    return { radius: 130, damageMultiplier: 1.3, description: 'Снижает атаку врагов на 40% на 3 сек' };
+                } else {
+                    return { radius: 200, damageMultiplier: 0.4, description: '30% шанс оглушить на 2 сек' };
+                }
+            }
+
+            useSkill(skillName) {
+                if (this.skills[skillName].cooldown > 0) return null;
+
+                this.skills[skillName].cooldown = this.skills[skillName].maxCooldown;
+
+                const stats = this.getSkillStats(skillName);
+                const baseDamage = 8 + this.strength + this.artifactBonus;
+                const damage = baseDamage * stats.damageMultiplier;
+
+                if (skillName === 'q') this.qEffectTimer = 20;
+                else if (skillName === 'w') this.wEffectTimer = 20;
+                else this.eEffectTimer = 25;
+
+                return {
+                    skill: skillName,
+                    radius: stats.radius,
+                    damage: damage,
+                    x: this.x,
+                    y: this.y,
+                    effect: this.getSkillEffect(skillName)
+                };
+            }
+
+            getSkillEffect(skillName) {
+                if (skillName === 'q') return { type: 'armor_penetration', value: 50 };
+                if (skillName === 'w') return { type: 'attack_debuff', value: 40, duration: 180 };
+                return { type: 'stun', value: 30, duration: 120 };
+            }
+
+            update() {
+                for (const key in this.skills) {
+                    if (this.skills[key].cooldown > 0) this.skills[key].cooldown--;
+                }
+
+                if (this.qEffectTimer > 0) this.qEffectTimer--;
+                if (this.wEffectTimer > 0) this.wEffectTimer--;
+                if (this.eEffectTimer > 0) this.eEffectTimer--;
+
+                this.moveToTarget();
+
+                this.strength = 5;
+                this.endurance = 5;
+                this.artifactBonus = 0;
+
+                if (this.equipped[0]) {
+                    this.strength += this.equipped[0].strengthBonus;
+                }
+                if (this.equipped[1]) {
+                    this.endurance += this.equipped[1].enduranceBonus;
+                    this.maxHp = 100 + this.endurance * 5;
+                    if (this.hp > this.maxHp) this.hp = this.maxHp;
+                }
+                if (this.equipped[2]) {
+                    this.artifactBonus = this.equipped[2].damageBonus;
+                    if (this.equipped[2].name === "Амулет сил") this.strength += 3;
+                    else if (this.equipped[2].name === "Кольцо жизни") {
+                        this.maxHp += 20;
+                        if (this.hp > this.maxHp) this.hp = this.maxHp;
+                    } else if (this.equipped[2].name === "Талисман скорости") {
+                        this.speed = 4;
+                    }
+                }
+
+                this.cameraX = this.x - WIDTH / 2;
+                this.cameraY = this.y - HEIGHT / 2;
+                this.cameraX = clamp(this.cameraX, 0, MAP_WIDTH - WIDTH);
+                this.cameraY = clamp(this.cameraY, 0, MAP_HEIGHT - HEIGHT);
+            }
+
+            draw(ctx) {
+                const sx = this.x - this.cameraX;
+                const sy = this.y - this.cameraY;
+
+                // Линия к цели
+                if (this.isMoving) {
+                    const tx = this.targetX - this.cameraX;
+                    const ty = this.targetY - this.cameraY;
+                    ctx.save();
+                    ctx.globalAlpha = 0.3;
+                    ctx.strokeStyle = '#FFFFFF';
+                    ctx.lineWidth = 1;
+                    ctx.setLineDash([3, 5]);
+                    ctx.beginPath();
+                    ctx.moveTo(sx, sy);
+                    ctx.lineTo(tx, ty);
+                    ctx.stroke();
+                    ctx.restore();
+
+                    ctx.save();
+                    ctx.globalAlpha = 0.4;
+                    ctx.strokeStyle = '#FFFFFF';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.arc(tx, ty, 5, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Цвет в зависимости от эффекта
+                let color = COLORS.BLUE;
+                if (this.qEffectTimer > 0) color = COLORS.GOLD;
+                else if (this.wEffectTimer > 0) color = '#00FFC8';
+                else if (this.eEffectTimer > 0) color = '#FF64C8';
+
+                ctx.save();
+                ctx.shadowColor = color;
+                ctx.shadowBlur = 15;
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.arc(sx, sy, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+
+                // Нота
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '20px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('♩', sx, sy - 20);
+
+                // HP бар
+                const barW = 40;
+                const barH = 6;
+                const hpRatio = this.hp / this.maxHp;
+                ctx.fillStyle = COLORS.RED;
+                ctx.fillRect(sx - barW / 2, sy - this.radius - 10, barW, barH);
+                ctx.fillStyle = COLORS.GREEN;
+                ctx.fillRect(sx - barW / 2, sy - this.radius - 10, barW * hpRatio, barH);
+            }
+
+            drawSkillEffects(ctx, skillEffects) {
+                for (const effect of skillEffects) {
+                    const sx = effect.x - this.cameraX;
+                    const sy = effect.y - this.cameraY;
+
+                    if (effect.skill === 'q' && this.qEffectTimer > 0) {
+                        for (let i = 0; i < 5; i++) {
+                            const angle = (i / 5) * 2 * Math.PI + this.qEffectTimer * 0.1;
+                            const nx = sx + Math.cos(angle) * (effect.radius * 0.7);
+                            const ny = sy + Math.sin(angle) * (effect.radius * 0.7);
+                            ctx.fillStyle = COLORS.GOLD;
+                            ctx.beginPath();
+                            ctx.arc(nx, ny, 4, 0, Math.PI * 2);
+                            ctx.fill();
+                            ctx.strokeStyle = COLORS.GOLD;
+                            ctx.lineWidth = 1;
+                            ctx.beginPath();
+                            ctx.arc(nx, ny, 8, 0, Math.PI * 2);
+                            ctx.stroke();
+                        }
+                    } else if (effect.skill === 'w' && this.wEffectTimer > 0) {
+                        const colors = [COLORS.RED, COLORS.ORANGE, COLORS.YELLOW, COLORS.GREEN, COLORS.BLUE, COLORS.PURPLE, COLORS.CYAN, COLORS.WHITE];
+                        for (let i = 0; i < 8; i++) {
+                            const angle = (i / 8) * 2 * Math.PI + this.wEffectTimer * 0.05;
+                            const nx = sx + Math.cos(angle) * (effect.radius * 0.6);
+                            const ny = sy + Math.sin(angle) * (effect.radius * 0.6);
+                            ctx.fillStyle = colors[i % colors.length];
+                            ctx.beginPath();
+                            ctx.arc(nx, ny, 3, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    } else if (effect.skill === 'e' && this.eEffectTimer > 0) {
+                        for (let i = 0; i < 12; i++) {
+                            const angle = (i / 12) * 2 * Math.PI + this.eEffectTimer * 0.15;
+                            const distance = effect.radius * (1 - this.eEffectTimer / 25);
+                            const nx = sx + Math.cos(angle) * distance;
+                            const ny = sy + Math.sin(angle) * distance;
+                            const size = 3 + (25 - this.eEffectTimer) * 0.2;
+                            ctx.fillStyle = (i % 2 === 0) ? COLORS.RAINBOW : COLORS.WHITE;
+                            ctx.beginPath();
+                            ctx.arc(nx, ny, size, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- ТОРГОВЕЦ ---
+        class Merchant {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = 20;
+                this.inventory = [];
+                this.interactRange = 50;
+                this.name = "Торговец Грэм";
+                this.active = false;
+                this.generateInventory();
+            }
+
+            generateInventory() {
+                const shopItems = [
+                    ["Ржавый меч", "weapon", 1, 0, 0, 15, "Обычный"],
+                    ["Железный меч", "weapon", 2, 0, 0, 30, "Обычный"],
+                    ["Стальной меч", "weapon", 3, 0, 0, 50, "Необычный"],
+                    ["Дворфский клинок", "weapon", 4, 0, 0, 80, "Необычный"],
+                    ["Эльфийский меч", "weapon", 5, 0, 0, 120, "Редкий"],
+                    ["Кожаный доспех", "armor", 0, 1, 0, 20, "Обычный"],
+                    ["Кольчуга", "armor", 0, 2, 0, 40, "Обычный"],
+                    ["Стальной доспех", "armor", 0, 3, 0, 60, "Необычный"],
+                    ["Мифриловая кольчуга", "armor", 0, 4, 0, 100, "Необычный"],
+                    ["Амулет сил", "artifact", 0, 0, 5, 70, "Необычный"],
+                    ["Кольцо жизни", "artifact", 0, 0, 3, 60, "Необычный"],
+                    ["Талисман скорости", "artifact", 0, 0, 4, 100, "Редкий"],
+                ];
+
+                for (const data of shopItems) {
+                    this.inventory.push(new ShopItem(data[0], data[1], data[2], data[3], data[4], data[5], data[6]));
+                }
+            }
+
+            checkInteraction(bard) {
+                const d = dist(this.x, this.y, bard.x, bard.y);
+                this.active = d < this.interactRange + bard.radius;
+                return this.active;
+            }
+
+            draw(ctx, cameraX, cameraY) {
+                const sx = this.x - cameraX;
+                const sy = this.y - cameraY;
+
+                if (this.active) {
+                    ctx.save();
+                    ctx.globalAlpha = 0.3;
+                    ctx.fillStyle = COLORS.YELLOW;
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, this.interactRange, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+
+                    ctx.save();
+                    ctx.globalAlpha = 0.5;
+                    ctx.strokeStyle = COLORS.YELLOW;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, this.radius + 3, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Тело
+                ctx.fillStyle = COLORS.DARK_BLUE;
+                ctx.beginPath();
+                ctx.arc(sx, sy, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Глаза
+                ctx.fillStyle = COLORS.LIGHT_BROWN;
+                ctx.beginPath();
+                ctx.arc(sx - 5, sy - 8, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(sx + 5, sy - 8, 5, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.beginPath();
+                ctx.arc(sx - 3, sy - 10, 2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(sx + 3, sy - 10, 2, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = COLORS.BLACK;
+                ctx.beginPath();
+                ctx.arc(sx - 3, sy - 10, 1, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(sx + 3, sy - 10, 1, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Шляпа
+                ctx.fillStyle = COLORS.BROWN;
+                ctx.beginPath();
+                ctx.moveTo(sx - 15, sy - 15);
+                ctx.lineTo(sx, sy - 30);
+                ctx.lineTo(sx + 15, sy - 15);
+                ctx.closePath();
+                ctx.fill();
+
+                // Имя
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '12px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('Торговец', sx, sy + this.radius + 20);
+
+                if (this.active) {
+                    ctx.fillStyle = COLORS.YELLOW;
+                    ctx.font = '12px Arial';
+                    ctx.fillText('[S] для магазина', sx, sy + this.radius + 40);
+                }
+            }
+        }
+
+        // --- ОРК ---
+        class Orc {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = 18;
+                this.hp = 40;
+                this.maxHp = 40;
+                this.speed = rand(0.5, 1.5);
+                this.damage = 8;
+                this.attackCooldown = 0;
+                this.goldDrop = randInt(5, 20);
+                this.itemDrop = null;
+                if (Math.random() < 0.4) this.itemDrop = createRandomItem();
+
+                this.attackDebuff = 0;
+                this.stunTimer = 0;
+                this.armor = 0;
+            }
+
+            moveTowards(targetX, targetY) {
+                if (this.stunTimer > 0) return;
+
+                const dx = targetX - this.x;
+                const dy = targetY - this.y;
+                const d = Math.hypot(dx, dy);
+                if (d > 0) {
+                    this.x += (dx / d) * this.speed;
+                    this.y += (dy / d) * this.speed;
+                }
+            }
+
+            attackBard(bard) {
+                if (this.stunTimer > 0) return false;
+                if (this.attackCooldown <= 0) {
+                    if (dist(this.x, this.y, bard.x, bard.y) < this.radius + bard.radius + 10) {
+                        let damageMult = 1.0;
+                        if (this.attackDebuff > 0) damageMult = 0.6;
+                        bard.hp -= this.damage * damageMult;
+                        this.attackCooldown = 30;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            applySkillEffect(effect) {
+                if (effect.type === 'armor_penetration') {
+                    this.armor = -effect.value / 100;
+                } else if (effect.type === 'attack_debuff') {
+                    this.attackDebuff = effect.duration;
+                } else if (effect.type === 'stun') {
+                    if (Math.random() < effect.value / 100) {
+                        this.stunTimer = effect.duration;
+                    }
+                }
+            }
+
+            update() {
+                if (this.attackCooldown > 0) this.attackCooldown--;
+                if (this.attackDebuff > 0) this.attackDebuff--;
+                if (this.stunTimer > 0) this.stunTimer--;
+                if (this.armor < 0) {
+                    this.armor += 0.01;
+                    if (this.armor > 0) this.armor = 0;
+                }
+            }
+
+            draw(ctx, cameraX, cameraY) {
+                const sx = this.x - cameraX;
+                const sy = this.y - cameraY;
+
+                let color = COLORS.ORC_COLOR;
+                if (this.stunTimer > 0) color = COLORS.YELLOW;
+                else if (this.attackDebuff > 0) color = '#64C8FF';
+                else if (this.armor < 0) color = '#FFC800';
+
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.arc(sx, sy, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Кожа
+                ctx.fillStyle = COLORS.ORC_SKIN;
+                ctx.beginPath();
+                ctx.arc(sx - 4, sy - 4, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(sx + 4, sy - 4, 5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Глаза
+                ctx.fillStyle = COLORS.RED;
+                ctx.beginPath();
+                ctx.arc(sx - 5, sy - 5, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(sx + 5, sy - 5, 3, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = COLORS.BLACK;
+                ctx.beginPath();
+                ctx.arc(sx - 5, sy - 5, 1, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(sx + 5, sy - 5, 1, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Stun эффект
+                if (this.stunTimer > 0) {
+                    ctx.strokeStyle = COLORS.YELLOW;
+                    ctx.lineWidth = 2;
+                    ctx.globalAlpha = 0.5;
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, this.radius + 5, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.globalAlpha = 1;
+                }
+
+                // HP бар
+                const barW = 30;
+                const barH = 4;
+                const hpRatio = this.hp / this.maxHp;
+                ctx.fillStyle = COLORS.RED;
+                ctx.fillRect(sx - barW / 2, sy - this.radius - 8, barW, barH);
+                ctx.fillStyle = COLORS.GREEN;
+                ctx.fillRect(sx - barW / 2, sy - this.radius - 8, barW * hpRatio, barH);
+            }
+        }
+
+        // --- ГЕНЕРАЦИЯ ПРЕДМЕТОВ ---
+        function createRandomItem() {
+            const swords = [
+                ["Ржавый меч", 1, 0, "Обычный"],
+                ["Железный меч", 2, 0, "Обычный"],
+                ["Стальной меч", 3, 0, "Необычный"],
+                ["Дворфский клинок", 4, 0, "Необычный"],
+                ["Эльфийский меч", 5, 0, "Редкий"],
+                ["Пламенный меч", 7, 0, "Редкий"],
+                ["Ледяной клинок", 8, 0, "Эпический"],
+                ["Меч королей", 10, 0, "Легендарный"],
+            ];
+
+            const armors = [
+                ["Кожаный доспех", 0, 1, "Обычный"],
+                ["Кольчуга", 0, 2, "Обычный"],
+                ["Стальной доспех", 0, 3, "Необычный"],
+                ["Мифриловая кольчуга", 0, 4, "Необычный"],
+                ["Дворфская броня", 0, 5, "Редкий"],
+                ["Эльфийский доспех", 0, 6, "Редкий"],
+                ["Доспех дракона", 0, 8, "Эпический"],
+                ["Броня героя", 0, 10, "Легендарный"],
+            ];
+
+            const artifacts = [
+                ["Амулет сил", 0, 0, 5, "Необычный"],
+                ["Кольцо жизни", 0, 0, 3, "Необычный"],
+                ["Талисман скорости", 0, 0, 4, "Редкий"],
+                ["Камень маны", 0, 0, 7, "Редкий"],
+                ["Волшебный жезл", 0, 0, 6, "Редкий"],
+                ["Артефакт хаоса", 0, 0, 10, "Эпический"],
+                ["Сердце леса", 0, 0, 8, "Эпический"],
+                ["Око дракона", 0, 0, 12, "Легендарный"],
+                ["Куб силы", 0, 0, 15, "Легендарный"],
+            ];
+
+            const r = Math.random();
+            if (r < 0.4) {
+                const data = randChoice(swords);
+                return new Item(data[0], "weapon", data[1], data[2], 0, data[3]);
+            } else if (r < 0.7) {
+                const data = randChoice(armors);
+                return new Item(data[0], "armor", data[1], data[2], 0, data[3]);
+            } else {
+                const data = randChoice(artifacts);
+                return new Item(data[0], "artifact", data[1], data[2], data[3], data[4]);
+            }
+        }
+
+        // --- ГЕНЕРАЦИЯ ЛЕСА ---
+        function generateForest() {
+            const trees = [];
+            for (let i = 0; i < 150; i++) {
+                const x = rand(30, MAP_WIDTH - 30);
+                const y = rand(30, MAP_HEIGHT - 30);
+                const radius = randInt(10, 25);
+                trees.push({ x, y, radius });
+            }
+            return trees;
+        }
+
+        // --- МИНИКАРТА ---
+        class MiniMap {
+            constructor() {
+                this.x = WIDTH - 210;
+                this.y = 10;
+                this.width = 200;
+                this.height = 150;
+                this.scaleX = this.width / MAP_WIDTH;
+                this.scaleY = this.height / MAP_HEIGHT;
+            }
+
+            draw(ctx, bard, merchant, orcs, itemsOnGround) {
+                // Фон
+                ctx.fillStyle = COLORS.DARK_GRAY;
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+                ctx.strokeStyle = COLORS.WHITE;
+                ctx.lineWidth = 1;
+                ctx.strokeRect(this.x, this.y, this.width, this.height);
+
+                // Предметы на земле
+                for (const data of itemsOnGround) {
+                    const item = data[0];
+                    const x = data[1];
+                    const y = data[2];
+                    const mapX = this.x + x * this.scaleX;
+                    const mapY = this.y + y * this.scaleY;
+                    const color = item.type === "weapon" ? COLORS.RED : item.type === "armor" ? COLORS.BLUE : COLORS.PURPLE;
+                    ctx.fillStyle = color;
+                    ctx.beginPath();
+                    ctx.arc(mapX, mapY, 2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Орки
+                for (const orc of orcs) {
+                    const mapX = this.x + orc.x * this.scaleX;
+                    const mapY = this.y + orc.y * this.scaleY;
+                    if (mapX >= this.x && mapX <= this.x + this.width &&
+                        mapY >= this.y && mapY <= this.y + this.height) {
+                        let color = COLORS.ORC_COLOR;
+                        if (orc.stunTimer > 0) color = COLORS.YELLOW;
+                        else if (orc.attackDebuff > 0) color = '#64C8FF';
+                        ctx.fillStyle = color;
+                        ctx.beginPath();
+                        ctx.arc(mapX, mapY, 3, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+
+                // Торговец
+                const mMapX = this.x + merchant.x * this.scaleX;
+                const mMapY = this.y + merchant.y * this.scaleY;
+                ctx.fillStyle = COLORS.DARK_BLUE;
+                ctx.beginPath();
+                ctx.arc(mMapX, mMapY, 4, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = COLORS.YELLOW;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.arc(mMapX, mMapY, 5, 0, Math.PI * 2);
+                ctx.stroke();
+
+                // Игрок (треугольник)
+                const pMapX = this.x + bard.x * this.scaleX;
+                const pMapY = this.y + bard.y * this.scaleY;
+                ctx.fillStyle = COLORS.GREEN;
+                ctx.beginPath();
+                ctx.moveTo(pMapX, pMapY - 5);
+                ctx.lineTo(pMapX - 4, pMapY + 4);
+                ctx.lineTo(pMapX + 4, pMapY + 4);
+                ctx.closePath();
+                ctx.fill();
+
+                // Видимая область
+                const viewX = this.x + bard.cameraX * this.scaleX;
+                const viewY = this.y + bard.cameraY * this.scaleY;
+                const viewW = WIDTH * this.scaleX;
+                const viewH = HEIGHT * this.scaleY;
+                ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(viewX, viewY, viewW, viewH);
+
+                // Подпись
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '10px Arial';
+                ctx.textAlign = 'left';
+                ctx.fillText('Миникарта', this.x + 5, this.y + 12);
+            }
+        }
+
+        // --- UI ИНВЕНТАРЯ ---
+        class InventoryUI {
+            constructor() {
+                this.visible = false;
+                this.selectedSlot = 0;
+                this.scrollOffset = 0;
+                this.isPaused = false;
+                this.itemsPerPage = 13;
+            }
+
+            toggle() {
+                this.visible = !this.visible;
+                this.isPaused = this.visible;
+                if (!this.visible) {
+                    this.scrollOffset = 0;
+                    this.selectedSlot = 0;
+                }
+            }
+
+            draw(ctx, bard) {
+                if (!this.visible) return;
+
+                // Затемнение
+                ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+                const panelW = 600;
+                const panelH = 450;
+                const panelX = (WIDTH - panelW) / 2;
+                const panelY = (HEIGHT - panelH) / 2;
+
+                ctx.fillStyle = COLORS.GRAY;
+                ctx.fillRect(panelX, panelY, panelW, panelH);
+                ctx.strokeStyle = COLORS.WHITE;
+                ctx.lineWidth = 2;
+                ctx.strokeRect(panelX, panelY, panelW, panelH);
+
+                // Заголовок
+                ctx.fillStyle = COLORS.YELLOW;
+                ctx.font = '16px Arial';
+                ctx.textAlign = 'left';
+                ctx.fillText('ИНВЕНТАРЬ [I] - ПАУЗА', panelX + 10, panelY + 25);
+
+                let yOff = 50;
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '14px Arial';
+                ctx.fillText('Экипировка:', panelX + 10, panelY + yOff);
+                yOff += 22;
+
+                const weapon = bard.equipped[0] ? bard.equipped[0].toString() : 'Пусто';
+                const armor = bard.equipped[1] ? bard.equipped[1].toString() : 'Пусто';
+                const artifact = bard.equipped[2] ? bard.equipped[2].toString() : 'Пусто';
+
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '13px Arial';
+                ctx.fillText(`Оружие: ${weapon}`, panelX + 20, panelY + yOff);
+                yOff += 20;
+                ctx.fillText(`Броня: ${armor}`, panelX + 20, panelY + yOff);
+                yOff += 20;
+                ctx.fillText(`Артефакт: ${artifact}`, panelX + 20, panelY + yOff);
+                yOff += 28;
+
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '14px Arial';
+                ctx.fillText(`Сумка (${bard.inventory.length} предметов):`, panelX + 10, panelY + yOff);
+                yOff += 22;
+
+                if (bard.inventory.length === 0) {
+                    ctx.fillStyle = COLORS.LIGHT_GRAY;
+                    ctx.font = '13px Arial';
+                    ctx.fillText('(пусто)', panelX + 20, panelY + yOff);
+                } else {
+                    const visibleItems = bard.inventory.slice(this.scrollOffset, this.scrollOffset + this.itemsPerPage);
+                    for (let i = 0; i < visibleItems.length; i++) {
+                        const actualIdx = this.scrollOffset + i;
+                        const item = visibleItems[i];
+
+                        let color = COLORS.WHITE;
+                        if (item.rarity === "Легендарный") color = COLORS.GOLD;
+                        else if (item.rarity === "Эпический") color = COLORS.PURPLE;
+                        else if (item.rarity === "Редкий") color = COLORS.ORANGE;
+                        else if (item.rarity === "Необычный") color = COLORS.CYAN;
+
+                        if (actualIdx === this.selectedSlot) color = COLORS.YELLOW;
+
+                        ctx.fillStyle = color;
+                        ctx.font = '13px Arial';
+                        const prefix = actualIdx === this.selectedSlot ? '➤ ' : '  ';
+                        ctx.fillText(`${prefix}${actualIdx + 1}. ${item.toString()}`, panelX + 20, panelY + yOff + i * 22);
+                    }
+
+                    if (bard.inventory.length > this.itemsPerPage) {
+                        const totalPages = Math.ceil(bard.inventory.length / this.itemsPerPage);
+                        const currentPage = Math.floor(this.scrollOffset / this.itemsPerPage) + 1;
+                        ctx.fillStyle = COLORS.LIGHT_GRAY;
+                        ctx.font = '11px Arial';
+                        ctx.fillText(`Стр. ${currentPage}/${totalPages}  ↑↓`, panelX + 450, panelY + yOff + (this.itemsPerPage - 1) * 22);
+                    }
+                }
+
+                // Статистика справа
+                const statsX = panelX + 350;
+                let sY = 50;
+                ctx.fillStyle = COLORS.GOLD;
+                ctx.font = '14px Arial';
+                ctx.fillText(`Золото: ${bard.gold}`, statsX, panelY + sY);
+                sY += 22;
+                ctx.fillStyle = COLORS.RED;
+                ctx.fillText(`HP: ${bard.hp}/${bard.maxHp}`, statsX, panelY + sY);
+                sY += 22;
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.fillText(`Сила: ${bard.strength}`, statsX, panelY + sY);
+                sY += 22;
+                ctx.fillText(`Выносливость: ${bard.endurance}`, statsX, panelY + sY);
+                sY += 22;
+                if (bard.equipped[2]) {
+                    ctx.fillStyle = COLORS.PURPLE;
+                    ctx.fillText(`Бонус урона: +${bard.artifactBonus}`, statsX, panelY + sY);
+                    sY += 22;
+                }
+                sY += 10;
+
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '14px Arial';
+                ctx.fillText('Управление:', statsX, panelY + sY);
+                sY += 20;
+                ctx.fillStyle = COLORS.LIGHT_GRAY;
+                ctx.font = '11px Arial';
+                ctx.fillText('↑/↓ - навигация', statsX + 10, panelY + sY);
+                sY += 18;
+                ctx.fillText('E - надеть/снять', statsX + 10, panelY + sY);
+                sY += 18;
+                ctx.fillText('I - закрыть инвентарь', statsX + 10, panelY + sY);
+            }
+        }
+
+        // --- UI МАГАЗИНА ---
+        class ShopUI {
+            constructor() {
+                this.visible = false;
+                this.selectedSlot = 0;
+                this.scrollOffset = 0;
+                this.isPaused = false;
+                this.itemsPerPage = 13;
+            }
+
+            toggle() {
+                this.visible = !this.visible;
+                this.isPaused = this.visible;
+                if (!this.visible) {
+                    this.scrollOffset = 0;
+                    this.selectedSlot = 0;
+                }
+            }
+
+            draw(ctx, bard, merchant) {
+                if (!this.visible) return;
+
+                ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+                const panelW = 600;
+                const panelH = 450;
+                const panelX = (WIDTH - panelW) / 2;
+                const panelY = (HEIGHT - panelH) / 2;
+
+                ctx.fillStyle = COLORS.GRAY;
+                ctx.fillRect(panelX, panelY, panelW, panelH);
+                ctx.strokeStyle = COLORS.WHITE;
+                ctx.lineWidth = 2;
+                ctx.strokeRect(panelX, panelY, panelW, panelH);
+
+                ctx.fillStyle = COLORS.YELLOW;
+                ctx.font = '16px Arial';
+                ctx.textAlign = 'left';
+                ctx.fillText('МАГАЗИН - Нажмите SPACE для покупки', panelX + 10, panelY + 25);
+
+                ctx.fillStyle = COLORS.GOLD;
+                ctx.font = '14px Arial';
+                ctx.fillText(`Ваше золото: ${bard.gold} 💰`, panelX + 10, panelY + 50);
+
+                let yOff = 75;
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '14px Arial';
+                ctx.fillText('Товары (↑↓ - выбор):', panelX + 10, panelY + yOff);
+                yOff += 25;
+
+                const visibleItems = merchant.inventory.slice(this.scrollOffset, this.scrollOffset + this.itemsPerPage);
+
+                for (let i = 0; i < visibleItems.length; i++) {
+                    const actualIdx = this.scrollOffset + i;
+                    const item = visibleItems[i];
+
+                    let color = COLORS.WHITE;
+                    if (item.rarity === "Легендарный") color = COLORS.GOLD;
+                    else if (item.rarity === "Эпический") color = COLORS.PURPLE;
+                    else if (item.rarity === "Редкий") color = COLORS.ORANGE;
+                    else if (item.rarity === "Необычный") color = COLORS.CYAN;
+
+                    if (actualIdx === this.selectedSlot) color = COLORS.YELLOW;
+
+                    const canAfford = bard.gold >= item.price;
+                    if (!canAfford && actualIdx === this.selectedSlot) color = COLORS.RED;
+
+                    const prefix = actualIdx === this.selectedSlot ? '➤ ' : '  ';
+                    const typeIcon = item.type === "weapon" ? '⚔️' : item.type === "armor" ? '🛡️' : '💎';
+
+                    ctx.fillStyle = color;
+                    ctx.font = '13px Arial';
+                    ctx.fillText(`${prefix}${typeIcon} ${item.toString()}`, panelX + 20, panelY + yOff + i * 25);
+
+                    if (!canAfford) {
+                        ctx.fillStyle = COLORS.RED;
+                        ctx.font = '10px Arial';
+                        ctx.fillText('(не хватает золота!)', panelX + 400, panelY + yOff + i * 25);
+                    }
+                }
+
+                if (merchant.inventory.length > this.itemsPerPage) {
+                    const totalPages = Math.ceil(merchant.inventory.length / this.itemsPerPage);
+                    const currentPage = Math.floor(this.scrollOffset / this.itemsPerPage) + 1;
+                    ctx.fillStyle = COLORS.LIGHT_GRAY;
+                    ctx.font = '11px Arial';
+                    ctx.fillText(`Стр. ${currentPage}/${totalPages}`, panelX + 500, panelY + 25);
+                }
+
+                // Информация о выбранном товаре
+                const infoX = panelX + 450;
+                let iY = 75;
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '14px Arial';
+                ctx.fillText('Информация:', infoX, panelY + iY);
+                iY += 25;
+
+                if (this.selectedSlot < merchant.inventory.length) {
+                    const item = merchant.inventory[this.selectedSlot];
+                    ctx.fillStyle = COLORS.WHITE;
+                    ctx.font = '12px Arial';
+                    ctx.fillText(`Название: ${item.name}`, infoX, panelY + iY);
+                    iY += 20;
+                    ctx.fillText(`Тип: ${item.type}`, infoX, panelY + iY);
+                    iY += 20;
+                    ctx.fillStyle = COLORS.LIGHT_GRAY;
+                    ctx.fillText(`Редкость: ${item.rarity}`, infoX, panelY + iY);
+                    iY += 20;
+                    ctx.fillStyle = COLORS.WHITE;
+                    if (item.type === "weapon") {
+                        ctx.fillText(`Сила: +${item.strengthBonus}`, infoX, panelY + iY);
+                    } else if (item.type === "armor") {
+                        ctx.fillText(`Выносливость: +${item.enduranceBonus}`, infoX, panelY + iY);
+                    } else {
+                        ctx.fillText(`Урон: +${item.damageBonus}`, infoX, panelY + iY);
+                    }
+                    iY += 20;
+                    ctx.fillStyle = COLORS.GOLD;
+                    ctx.fillText(`Цена: ${item.price} 💰`, infoX, panelY + iY);
+                }
+
+                iY += 30;
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '14px Arial';
+                ctx.fillText('Управление:', infoX, panelY + iY);
+                iY += 18;
+                ctx.fillStyle = COLORS.LIGHT_GRAY;
+                ctx.font = '11px Arial';
+                ctx.fillText('↑/↓ - навигация', infoX, panelY + iY);
+                iY += 18;
+                ctx.fillText('SPACE - купить', infoX, panelY + iY);
+                iY += 18;
+                ctx.fillText('ESC - закрыть', infoX, panelY + iY);
+            }
+        }
+
+        // ==================== ИНИЦИАЛИЗАЦИЯ ИГРЫ ====================
+        let bard = new Bard();
+        let orcs = [];
+        for (let i = 0; i < 8; i++) {
+            const x = rand(50, MAP_WIDTH - 50);
+            const y = rand(50, MAP_HEIGHT - 50);
+            orcs.push(new Orc(x, y));
+        }
+
+        const merchantX = rand(200, MAP_WIDTH - 200);
+        const merchantY = rand(200, MAP_HEIGHT - 200);
+        const merchant = new Merchant(merchantX, merchantY);
+
+        const trees = generateForest();
+        const inventoryUI = new InventoryUI();
+        const shopUI = new ShopUI();
+        const minimap = new MiniMap();
+
+        let skillEffects = [];
+        let itemsOnGround = [];
+        let gameRunning = true;
+        let gameOver = false;
+
+        // ==================== ОСНОВНОЙ ЦИКЛ ====================
+        function gameLoop() {
+            if (!gameRunning) return;
+
+            // Обработка мыши для движения
+            canvas.onmousedown = function(e) {
+                if (inventoryUI.visible || shopUI.visible) return;
+
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = canvas.width / rect.width;
+                const scaleY = canvas.height / rect.height;
+                const mouseX = (e.clientX - rect.left) * scaleX;
+                const mouseY = (e.clientY - rect.top) * scaleY;
+
+                // Проверка клика на миникарте
+                if (mouseX >= minimap.x && mouseX <= minimap.x + minimap.width &&
+                    mouseY >= minimap.y && mouseY <= minimap.y + minimap.height) {
+                    const mapX = (mouseX - minimap.x) / minimap.scaleX;
+                    const mapY = (mouseY - minimap.y) / minimap.scaleY;
+                    bard.setTarget(mapX, mapY);
+                } else {
+                    const worldX = mouseX + bard.cameraX;
+                    const worldY = mouseY + bard.cameraY;
+                    bard.setTarget(worldX, worldY);
+                }
+            };
+
+            // Обработка клавиш
+            document.onkeydown = function(e) {
+                const key = e.key.toLowerCase();
+
+                if (key === 'i' && !shopUI.visible) {
+                    inventoryUI.toggle();
+                    e.preventDefault();
+                }
+
+                if (key === 'escape') {
+                    if (shopUI.visible) shopUI.toggle();
+                    else if (inventoryUI.visible) inventoryUI.toggle();
+                    e.preventDefault();
+                }
+
+                if (key === 's' && !inventoryUI.visible && !shopUI.visible) {
+                    if (merchant.active) shopUI.toggle();
+                    e.preventDefault();
+                }
+
+                // Управление в инвентаре
+                if (inventoryUI.visible) {
+                    if (key === 'arrowdown') {
+                        if (inventoryUI.selectedSlot < bard.inventory.length - 1) {
+                            inventoryUI.selectedSlot++;
+                            if (inventoryUI.selectedSlot >= inventoryUI.scrollOffset + inventoryUI.itemsPerPage) {
+                                inventoryUI.scrollOffset++;
+                            }
+                        }
+                        e.preventDefault();
+                    } else if (key === 'arrowup') {
+                        if (inventoryUI.selectedSlot > 0) {
+                            inventoryUI.selectedSlot--;
+                            if (inventoryUI.selectedSlot < inventoryUI.scrollOffset) {
+                                inventoryUI.scrollOffset--;
+                            }
+                        }
+                        e.preventDefault();
+                    } else if (key === 'e') {
+                        if (bard.inventory.length > 0) {
+                            const idx = inventoryUI.selectedSlot;
+                            if (idx < bard.inventory.length) {
+                                const item = bard.inventory.splice(idx, 1)[0];
+                                if (item.type === "weapon") {
+                                    if (bard.equipped[0]) bard.inventory.push(bard.equipped[0]);
+                                    bard.equipped[0] = item;
+                                } else if (item.type === "armor") {
+                                    if (bard.equipped[1]) bard.inventory.push(bard.equipped[1]);
+                                    bard.equipped[1] = item;
+                                } else if (item.type === "artifact") {
+                                    if (bard.equipped[2]) bard.inventory.push(bard.equipped[2]);
+                                    bard.equipped[2] = item;
+                                }
+
+                                if (idx >= bard.inventory.length) {
+                                    inventoryUI.selectedSlot = bard.inventory.length - 1;
+                                }
+                                if (inventoryUI.selectedSlot < 0) inventoryUI.selectedSlot = 0;
+                                if (inventoryUI.selectedSlot < inventoryUI.scrollOffset) {
+                                    inventoryUI.scrollOffset = inventoryUI.selectedSlot;
+                                }
+                                if (inventoryUI.selectedSlot >= inventoryUI.scrollOffset + inventoryUI.itemsPerPage) {
+                                    inventoryUI.scrollOffset = inventoryUI.selectedSlot - inventoryUI.itemsPerPage + 1;
+                                }
+                            }
+                        }
+                        e.preventDefault();
+                    }
+                }
+
+                // Управление в магазине
+                if (shopUI.visible) {
+                    if (key === 'arrowdown') {
+                        if (shopUI.selectedSlot < merchant.inventory.length - 1) {
+                            shopUI.selectedSlot++;
+                            if (shopUI.selectedSlot >= shopUI.scrollOffset + shopUI.itemsPerPage) {
+                                shopUI.scrollOffset++;
+                            }
+                        }
+                        e.preventDefault();
+                    } else if (key === 'arrowup') {
+                        if (shopUI.selectedSlot > 0) {
+                            shopUI.selectedSlot--;
+                            if (shopUI.selectedSlot < shopUI.scrollOffset) {
+                                shopUI.scrollOffset--;
+                            }
+                        }
+                        e.preventDefault();
+                    } else if (key === ' ') {
+                        const idx = shopUI.selectedSlot;
+                        if (idx < merchant.inventory.length) {
+                            const shopItem = merchant.inventory[idx];
+                            if (bard.gold >= shopItem.price) {
+                                const newItem = shopItem.createItem();
+                                bard.inventory.push(newItem);
+                                bard.gold -= shopItem.price;
+                                merchant.inventory.splice(idx, 1);
+                                if (idx >= merchant.inventory.length) {
+                                    shopUI.selectedSlot = merchant.inventory.length - 1;
+                                }
+                                if (shopUI.selectedSlot < 0) shopUI.selectedSlot = 0;
+                                if (shopUI.selectedSlot < shopUI.scrollOffset) {
+                                    shopUI.scrollOffset = shopUI.selectedSlot;
+                                }
+                            }
+                        }
+                        e.preventDefault();
+                    }
+                }
+
+                // Скиллы
+                if (!inventoryUI.visible && !shopUI.visible) {
+                    if (key === 'q') {
+                        const effect = bard.useSkill('q');
+                        if (effect) skillEffects.push(effect);
+                        e.preventDefault();
+                    } else if (key === 'w') {
+                        const effect = bard.useSkill('w');
+                        if (effect) skillEffects.push(effect);
+                        e.preventDefault();
+                    } else if (key === 'e') {
+                        const effect = bard.useSkill('e');
+                        if (effect) skillEffects.push(effect);
+                        e.preventDefault();
+                    }
+                }
+            };
+
+            // === ОБНОВЛЕНИЕ ===
+            if (!inventoryUI.isPaused && !shopUI.isPaused && !gameOver) {
+                bard.update();
+                merchant.checkInteraction(bard);
+
+                // Обновление эффектов скиллов
+                for (let i = skillEffects.length - 1; i >= 0; i--) {
+                    const effect = skillEffects[i];
+                    if (effect.skill === 'q' && bard.qEffectTimer === 0) {
+                        skillEffects.splice(i, 1);
+                    } else if (effect.skill === 'w' && bard.wEffectTimer === 0) {
+                        skillEffects.splice(i, 1);
+                    } else if (effect.skill === 'e' && bard.eEffectTimer === 0) {
+                        skillEffects.splice(i, 1);
+                    }
+                }
+
+                for (let i = orcs.length - 1; i >= 0; i--) {
+                    const orc = orcs[i];
+                    if (orc.hp <= 0) {
+                        bard.gold += orc.goldDrop;
+                        if (orc.itemDrop) {
+                            itemsOnGround.push([orc.itemDrop, orc.x, orc.y, 300]);
+                        }
+                        orcs.splice(i, 1);
+                        const newX = rand(50, MAP_WIDTH - 50);
+                        const newY = rand(50, MAP_HEIGHT - 50);
+                        orcs.push(new Orc(newX, newY));
+                        continue;
+                    }
+
+                    orc.moveTowards(bard.x, bard.y);
+                    orc.update();
+
+                    // Проверка попадания скиллов
+                    for (const effect of skillEffects) {
+                        const d = dist(orc.x, orc.y, effect.x, effect.y);
+                        if (d < effect.radius + orc.radius) {
+                            orc.hp -= effect.damage;
+                            orc.applySkillEffect(effect.effect);
+                        }
+                    }
+
+                    orc.attackBard(bard);
+                }
+
+                // Подбор предметов
+                for (let i = itemsOnGround.length - 1; i >= 0; i--) {
+                    const data = itemsOnGround[i];
+                    const item = data[0];
+                    const x = data[1];
+                    const y = data[2];
+                    let timer = data[3];
+
+                    if (dist(bard.x, bard.y, x, y) < bard.radius + 15) {
+                        bard.inventory.push(item);
+                        itemsOnGround.splice(i, 1);
+                    } else {
+                        timer--;
+                        if (timer <= 0) {
+                            itemsOnGround.splice(i, 1);
+                        } else {
+                            data[3] = timer;
+                        }
+                    }
+                }
+
+                if (bard.hp <= 0) {
+                    gameOver = true;
+                }
+            }
+
+            // === ОТРИСОВКА ===
+            ctx.clearRect(0, 0, WIDTH, HEIGHT);
+
+            // Лес
+            for (const tree of trees) {
+                const sx = tree.x - bard.cameraX;
+                const sy = tree.y - bard.cameraY;
+                if (sx > -50 && sx < WIDTH + 50 && sy > -50 && sy < HEIGHT + 50) {
+                    ctx.fillStyle = '#005000';
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, tree.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#003200';
+                    ctx.beginPath();
+                    ctx.arc(sx - 5, sy - 10, tree.radius / 2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            // Предметы на земле
+            for (const data of itemsOnGround) {
+                const item = data[0];
+                const x = data[1];
+                const y = data[2];
+                const timer = data[3];
+                const sx = x - bard.cameraX;
+                const sy = y - bard.cameraY;
+                if (sx > -20 && sx < WIDTH + 20 && sy > -20 && sy < HEIGHT + 20) {
+                    const color = item.type === "weapon" ? COLORS.RED : item.type === "armor" ? COLORS.BLUE : COLORS.PURPLE;
+                    ctx.fillStyle = color;
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+                    ctx.fill();
+                    if (timer < 60 && timer % 10 < 5) {
+                        ctx.strokeStyle = COLORS.WHITE;
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.arc(sx, sy, 10, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                }
+            }
+
+            // Орки
+            for (const orc of orcs) {
+                orc.draw(ctx, bard.cameraX, bard.cameraY);
+            }
+
+            // Торговец
+            merchant.draw(ctx, bard.cameraX, bard.cameraY);
+
+            // Бард
+            bard.draw(ctx);
+            bard.drawSkillEffects(ctx, skillEffects);
+
+            // UI
+            ctx.fillStyle = COLORS.GOLD;
+            ctx.font = '16px Arial';
+            ctx.textAlign = 'left';
+            ctx.fillText(`Золото: ${bard.gold} 💰`, 10, 25);
+
+            ctx.fillStyle = COLORS.LIGHT_GRAY;
+            ctx.font = '12px Arial';
+            ctx.fillText(`Позиция: (${Math.round(bard.x)}, ${Math.round(bard.y)})`, 10, 50);
+
+            let skillY = 75;
+            const skillKeys = [
+                ['Q', 'Квинтэссенция', bard.skills.q.cooldown, bard.skills.q.maxCooldown],
+                ['W', 'Аккорд радости', bard.skills.w.cooldown, bard.skills.w.maxCooldown],
+                ['E', 'Финал симфонии', bard.skills.e.cooldown, bard.skills.e.maxCooldown]
+            ];
+
+            for (const [key, name, cooldown, maxCd] of skillKeys) {
+                const color = cooldown > 0 ? COLORS.RED : COLORS.GREEN;
+                const status = cooldown > 0 ? `⏳ ${Math.floor(cooldown / 60) + 1}с` : '✅ Готов';
+                ctx.fillStyle = color;
+                ctx.font = '12px Arial';
+                ctx.fillText(`${key} - ${name}: ${status}`, 10, skillY);
+                skillY += 18;
+            }
+
+            ctx.fillStyle = COLORS.WHITE;
+            ctx.font = '12px Arial';
+            ctx.fillText('Режим: Талантливый исполнитель 🎹', 10, skillY + 5);
+
+            if (inventoryUI.isPaused) {
+                ctx.fillStyle = COLORS.YELLOW;
+                ctx.font = '16px Arial';
+                ctx.textAlign = 'right';
+                ctx.fillText('⏸ ИНВЕНТАРЬ', WIDTH - 10, 25);
+            } else if (shopUI.isPaused) {
+                ctx.fillStyle = COLORS.YELLOW;
+                ctx.font = '16px Arial';
+                ctx.textAlign = 'right';
+                ctx.fillText('🏪 МАГАЗИН', WIDTH - 10, 25);
+            }
+
+            // Миникарта
+            minimap.draw(ctx, bard, merchant, orcs, itemsOnGround);
+
+            // UI инвентаря и магазина
+            inventoryUI.draw(ctx, bard);
+            shopUI.draw(ctx, bard, merchant);
+
+            // Game Over
+            if (gameOver) {
+                ctx.fillStyle = 'rgba(0,0,0,0.8)';
+                ctx.fillRect(0, 0, WIDTH, HEIGHT);
+                ctx.fillStyle = COLORS.RED;
+                ctx.font = '36px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('ВЫ УМЕРЛИ!', WIDTH / 2, HEIGHT / 2 - 30);
+                ctx.fillStyle = COLORS.WHITE;
+                ctx.font = '18px Arial';
+                ctx.fillText('Нажмите R для рестарта', WIDTH / 2, HEIGHT / 2 + 20);
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Рестарт
+        document.onkeydown = function(e) {
+            if (e.key.toLowerCase() === 'r' && gameOver) {
+                location.reload();
+            }
+        };
+
+        gameLoop();
+    </script>
+</body>
+</html>
